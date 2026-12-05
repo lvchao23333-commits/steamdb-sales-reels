@@ -32,7 +32,9 @@
     seenTimer: null,
     preloadTimer: null,
     playerReady: false,
-    pendingPlayerMsg: null
+    pendingPlayerMsg: null,
+    detailsCache: new Map(),
+    preloadedImages: new Set()
   };
 
   const els = {};
@@ -415,18 +417,47 @@
     }, 900);
   }
 
-  function schedulePreload(nextIndex) {
+  function preloadImage(url) {
+    if (!url || state.preloadedImages.has(url)) return;
+    state.preloadedImages.add(url);
+    if (state.preloadedImages.size > 120) {
+      const first = state.preloadedImages.values().next().value;
+      state.preloadedImages.delete(first);
+    }
+    const img = new Image();
+    img.decoding = "async";
+    img.src = url;
+  }
+
+  function preloadOneItem(item) {
+    if (!item) return;
+    preloadImage(item.thumbUrl);
+    if (state.detailsCache.has(item.appId)) {
+      const cached = state.detailsCache.get(item.appId);
+      cached.screenshots?.slice(0, 2).forEach((s) => preloadImage(s.full || s.thumbnail));
+      preloadImage(cached.headerImage);
+      return;
+    }
+    chrome.runtime.sendMessage(
+      { type: "FETCH_APP_DETAILS", appId: item.appId, cc: getCc(), lang: "schinese" },
+      (resp) => {
+        if (resp?.ok && resp.data) {
+          state.detailsCache.set(item.appId, resp.data);
+          resp.data.screenshots?.slice(0, 2).forEach((s) => preloadImage(s.full || s.thumbnail));
+          preloadImage(resp.data.headerImage);
+        }
+      }
+    );
+  }
+
+  function schedulePreload(baseIndex) {
     clearTimeout(state.preloadTimer);
-    const nextItem = state.queue[nextIndex];
-    if (!nextItem) return;
     state.preloadTimer = setTimeout(() => {
-      chrome.runtime.sendMessage({
-        type: "FETCH_APP_DETAILS",
-        appId: nextItem.appId,
-        cc: getCc(),
-        lang: "schinese"
-      });
-    }, 550);
+      preloadOneItem(state.queue[baseIndex + 1]);
+      setTimeout(() => {
+        if (state.isOpen) preloadOneItem(state.queue[baseIndex + 2]);
+      }, 350);
+    }, 300);
   }
 
   function postToPlayer(msg) {
@@ -519,6 +550,7 @@
 
     if (current.kind === "video") {
       els.poster.hidden = true;
+      els.poster.removeAttribute("src");
       els.playerFrame.hidden = false;
       postToPlayer({
         type: "LOAD_MEDIA",
@@ -532,6 +564,7 @@
       postToPlayer({ type: "STOP" });
       els.playerFrame.hidden = true;
       els.poster.hidden = false;
+      els.poster.removeAttribute("src");
       els.poster.src = current.url;
     }
   }
@@ -594,19 +627,57 @@
     els.bookmarkBtn.textContent = isSaved ? "★ 已收藏" : "☆ 收藏";
     els.bookmarkBtn.classList.toggle("is-saved", isSaved);
 
-    // Show poster while loading
+    const applyDetails = (d) => {
+      state.currentDetails = d;
+      if (d.name) {
+        els.title.textContent = d.name;
+      }
+      if (d.priceOverview) {
+        if (d.priceOverview.initialFormatted) {
+          els.origPrice.textContent = d.priceOverview.initialFormatted;
+        }
+        if (d.priceOverview.finalFormatted) {
+          els.finalPrice.textContent = d.priceOverview.finalFormatted;
+        }
+      }
+      const metaParts = [
+        item.ratingText ? `${item.ratingText} 好评` : "",
+        d.releaseDate ? `发售: ${d.releaseDate}` : ""
+      ].filter(Boolean);
+      els.meta.textContent = metaParts.join(" · ");
+
+      els.tags.innerHTML = (d.genres || [])
+        .slice(0, 6)
+        .map((g) => `<span class="sdb-reels-tag">${g}</span>`)
+        .join("");
+
+      els.desc.textContent = d.shortDescription || "暂无中文简介。";
+
+      renderMedia(d, item);
+    };
+
+    scheduleSeenMark(item);
+    schedulePreload(state.currentIndex);
+
+    // If already preloaded in local cache, render synchronously (0ms, no old-image flash)
+    const cachedDetails = state.detailsCache.get(item.appId);
+    if (cachedDetails) {
+      els.loading.hidden = true;
+      applyDetails(cachedDetails);
+      return;
+    }
+
+    // Show fresh poster (clear previous src first so old image never lingers)
     postToPlayer({ type: "STOP" });
     els.playerFrame.hidden = true;
     els.poster.hidden = false;
+    els.poster.removeAttribute("src");
     els.poster.src = item.thumbUrl;
     els.mediaPrevBtn.hidden = true;
     els.mediaNextBtn.hidden = true;
     els.trailerTabs.innerHTML = "";
     els.mediaBadge.textContent = "加载中…";
     els.loading.hidden = false;
-
-    scheduleSeenMark(item);
-    schedulePreload(state.currentIndex + 1);
 
     const requestAppId = item.appId;
     chrome.runtime.sendMessage(
@@ -624,34 +695,8 @@
           return;
         }
 
-        const d = resp.data;
-        state.currentDetails = d;
-
-        if (d.name) {
-          els.title.textContent = d.name;
-        }
-        if (d.priceOverview) {
-          if (d.priceOverview.initialFormatted) {
-            els.origPrice.textContent = d.priceOverview.initialFormatted;
-          }
-          if (d.priceOverview.finalFormatted) {
-            els.finalPrice.textContent = d.priceOverview.finalFormatted;
-          }
-        }
-        const metaParts = [
-          item.ratingText ? `${item.ratingText} 好评` : "",
-          d.releaseDate ? `发售: ${d.releaseDate}` : ""
-        ].filter(Boolean);
-        els.meta.textContent = metaParts.join(" · ");
-
-        els.tags.innerHTML = (d.genres || [])
-          .slice(0, 6)
-          .map((g) => `<span class="sdb-reels-tag">${g}</span>`)
-          .join("");
-
-        els.desc.textContent = d.shortDescription || "暂无中文简介。";
-
-        renderMedia(d, item);
+        state.detailsCache.set(requestAppId, resp.data);
+        applyDetails(resp.data);
       }
     );
   }

@@ -35,6 +35,7 @@
     pendingPlayerMsg: null,
     detailsCache: new Map(),
     preloadedImages: new Set(),
+    cartAdded: new Set(),
     isPaging: false
   };
 
@@ -209,7 +210,11 @@
     if (!els.fabBadge) return;
     const rows = state.allRows.length ? state.allRows : parseSteamDbSalesRows().map(classifyRow);
     const unseenCount = rows.filter((r) => r.status === "new" || r.status === "better_deal").length;
-    els.fabBadge.textContent = `${unseenCount} 条未刷`;
+    if (unseenCount === 0 && rows.length > 0 && findNextPageBtn()) {
+      els.fabBadge.textContent = "下页待刷";
+    } else {
+      els.fabBadge.textContent = `${unseenCount} 条未刷`;
+    }
   }
 
   function formatTime(sec) {
@@ -289,7 +294,8 @@
             <p class="sdb-reels-desc"></p>
             <div class="sdb-reels-actions">
               <a class="sdb-reels-btn-primary" target="_blank" rel="noopener noreferrer">在 Steam 商店打开</a>
-              <a class="sdb-reels-btn-secondary" data-act="steamdb-link" target="_blank" rel="noopener noreferrer">SteamDB 详情</a>
+              <button type="button" class="sdb-reels-btn-secondary sdb-reels-btn-cart" data-act="add-to-cart">🛒 加购物车</button>
+              <a class="sdb-reels-btn-secondary" data-act="steamdb-link" target="_blank" rel="noopener noreferrer">SteamDB</a>
               <button type="button" class="sdb-reels-btn-secondary sdb-reels-btn-bookmark" data-act="bookmark">☆ 收藏</button>
             </div>
           </div>
@@ -356,6 +362,7 @@
     els.tags = overlay.querySelector(".sdb-reels-tags");
     els.desc = overlay.querySelector(".sdb-reels-desc");
     els.steamLink = overlay.querySelector(".sdb-reels-btn-primary");
+    els.cartBtn = overlay.querySelector('[data-act="add-to-cart"]');
     els.steamDbLink = overlay.querySelector('[data-act="steamdb-link"]');
     els.bookmarkBtn = overlay.querySelector('[data-act="bookmark"]');
     els.counter = overlay.querySelector(".sdb-reels-counter");
@@ -658,6 +665,11 @@
     const isSaved = Boolean(state.bookmarks[item.appId]);
     els.bookmarkBtn.textContent = isSaved ? "★ 已收藏" : "☆ 收藏";
     els.bookmarkBtn.classList.toggle("is-saved", isSaved);
+
+    const isInCart = state.cartAdded.has(item.appId);
+    els.cartBtn.disabled = false;
+    els.cartBtn.textContent = isInCart ? "✓ 已加购物车" : "🛒 加购物车";
+    els.cartBtn.classList.toggle("is-added", isInCart);
 
     const applyDetails = (d) => {
       state.currentDetails = d;
@@ -978,6 +990,35 @@
             renderCurrentCard();
           }
           break;
+        case "add-to-cart": {
+          const item = state.queue[state.currentIndex];
+          if (!item || els.cartBtn.disabled) break;
+          els.cartBtn.disabled = true;
+          els.cartBtn.textContent = "加入中…";
+          const subId = state.currentDetails?.defaultSubId || null;
+          chrome.runtime.sendMessage(
+            { type: "ADD_TO_CART", appId: item.appId, subId, cc: getCc() },
+            (resp) => {
+              if (!state.isOpen || state.queue[state.currentIndex]?.appId !== item.appId) return;
+              els.cartBtn.disabled = false;
+              if (resp?.ok) {
+                state.cartAdded.add(item.appId);
+                els.cartBtn.textContent = "✓ 已加购物车";
+                els.cartBtn.classList.add("is-added");
+              } else {
+                els.cartBtn.textContent = "🛒 加购物车";
+                if (resp?.needLogin) {
+                  if (confirm(`${resp.error}\n\n是否现在打开 Steam 登录页？`)) {
+                    window.open("https://store.steampowered.com/login/", "_blank", "noopener");
+                  }
+                } else {
+                  alert(resp?.error || "加入购物车失败，请前往 Steam 商店页面手动添加。");
+                }
+              }
+            }
+          );
+          break;
+        }
         case "bookmark": {
           const item = state.queue[state.currentIndex];
           if (!item) break;
@@ -1083,6 +1124,12 @@
     createUI();
     rebuildQueue();
 
+    // Retry briefly if SteamDB table renders asynchronously after document_idle
+    if (state.allRows.length === 0) {
+      setTimeout(() => !state.isOpen && rebuildQueue(), 600);
+      setTimeout(() => !state.isOpen && rebuildQueue(), 1600);
+    }
+
     // Update badge if SteamDB table updates dynamically (e.g. pagination or filter change)
     const observer = new MutationObserver(() => {
       if (!state.isOpen) {
@@ -1090,10 +1137,8 @@
         updateFabBadge();
       }
     });
-    const tableContainer = document.querySelector(".table-sales, main, #main");
-    if (tableContainer) {
-      observer.observe(tableContainer, { childList: true, subtree: true });
-    }
+    const tableContainer = document.querySelector(".table-sales, main, #main") || document.body;
+    observer.observe(tableContainer, { childList: true, subtree: true });
   }
 
   init();

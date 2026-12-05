@@ -515,6 +515,12 @@
   background: rgba(250, 204, 21, 0.1);
 }
 
+.sdb-reels-btn-cart.is-added {
+  border-color: rgba(190, 238, 17, 0.55);
+  color: #beee11;
+  background: rgba(76, 107, 34, 0.45);
+}
+
 .sdb-reels-nav {
   display: flex;
   flex-direction: column;

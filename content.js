@@ -34,7 +34,8 @@
     playerReady: false,
     pendingPlayerMsg: null,
     detailsCache: new Map(),
-    preloadedImages: new Set()
+    preloadedImages: new Set(),
+    isPaging: false
   };
 
   const els = {};
@@ -296,9 +297,12 @@
         </div>
 
         <div class="sdb-reels-empty" hidden>
-          <h3>当前列表已全部刷完 🎉</h3>
-          <p>你可以关闭「只看未刷」重温列表，或在 SteamDB 页面翻页/调整筛选条件。</p>
-          <button type="button" class="sdb-reels-pill-btn is-active" data-act="show-all-from-empty">查看全部游戏</button>
+          <h3>当前页已全部刷完 🎉</h3>
+          <p>你可以加载 SteamDB 下一页继续刷，或关闭「只看未刷」重温当前页。</p>
+          <div style="display:flex;gap:10px;justify-content:center;margin-top:12px;">
+            <button type="button" class="sdb-reels-pill-btn is-active" data-act="next-page-from-empty" hidden>加载下一页</button>
+            <button type="button" class="sdb-reels-pill-btn" data-act="show-all-from-empty">查看全部游戏</button>
+          </div>
         </div>
 
         <div class="sdb-reels-nav">
@@ -324,6 +328,8 @@
     els.viewport = overlay.querySelector(".sdb-reels-viewport");
     els.card = overlay.querySelector(".sdb-reels-card");
     els.empty = overlay.querySelector(".sdb-reels-empty");
+    els.emptyTitle = els.empty.querySelector("h3");
+    els.emptyNextPageBtn = els.empty.querySelector('[data-act="next-page-from-empty"]');
     els.nav = overlay.querySelector(".sdb-reels-nav");
     els.playerFrame = overlay.querySelector(".sdb-reels-player-frame");
     els.playerFrame.src = chrome.runtime.getURL("player.html");
@@ -366,10 +372,32 @@
     bindUIEvents();
   }
 
+  function findNextPageBtn() {
+    const candidates = [
+      ".dt-paging-button.next:not(.disabled):not([aria-disabled='true'])",
+      ".paginate_button.next:not(.disabled)",
+      "button[aria-label='Next']:not(:disabled)",
+      "a[aria-label='Next']:not(.disabled)"
+    ];
+    for (const sel of candidates) {
+      const el = document.querySelector(sel);
+      if (el && el.offsetParent !== null) return el;
+    }
+    return null;
+  }
+
+  function getPageInfoLabel() {
+    const infoEl = document.querySelector(".dt-info, .dataTables_info");
+    const raw = infoEl?.textContent?.trim() || "";
+    const m = raw.match(/Showing\s+([\d,]+)\s+to\s+([\d,]+)\s+of\s+([\d,]+)/i);
+    if (m) return `本页 ${m[1]}-${m[2]} / 总共 ${m[3]}`;
+    return `本页 ${state.allRows.length}`;
+  }
+
   function syncTopbarButtons() {
     const newCount = state.allRows.filter((r) => r.status === "new").length;
     const betterCount = state.allRows.filter((r) => r.status === "better_deal").length;
-    els.stats.textContent = `未刷 ${newCount} · 更低折扣 ${betterCount} · 列表共 ${state.allRows.length}`;
+    els.stats.textContent = `未刷 ${newCount} · 更低折扣 ${betterCount} · ${getPageInfoLabel()}`;
 
     els.btnUnseen.textContent = `只看未刷: ${state.settings.onlyUnseen ? "开" : "关"}`;
     els.btnUnseen.classList.toggle("is-active", state.settings.onlyUnseen);
@@ -582,6 +610,9 @@
       els.viewport.hidden = true;
       els.nav.hidden = true;
       els.empty.hidden = false;
+      const hasNext = Boolean(findNextPageBtn());
+      els.emptyNextPageBtn.hidden = !hasNext;
+      els.emptyTitle.textContent = hasNext ? "本页 100 条已刷完 🎉" : "全部页面已刷完 🎉";
       postToPlayer({ type: "STOP" });
       return;
     }
@@ -598,7 +629,8 @@
     // Navigation & Counter
     els.counter.textContent = `${state.currentIndex + 1} / ${state.queue.length}`;
     els.prevBtn.disabled = state.currentIndex <= 0;
-    els.nextBtn.disabled = state.currentIndex >= state.queue.length - 1;
+    els.nextBtn.disabled =
+      state.currentIndex >= state.queue.length - 1 && !findNextPageBtn();
 
     // Immediate render from SteamDB row
     els.title.textContent = item.title;
@@ -722,10 +754,60 @@
     return ghost;
   }
 
-  function step(delta) {
-    if (!state.queue.length) return;
+  async function advanceSteamDbPage(maxHops = 5) {
+    if (state.isPaging) return false;
+    state.isPaging = true;
+    try {
+      for (let hop = 0; hop < maxHops; hop++) {
+        const nextBtn = findNextPageBtn();
+        if (!nextBtn) return false;
+
+        const prevFirstId = state.allRows[0]?.appId || "";
+        els.stats.textContent = "正在加载 SteamDB 下一页…";
+        nextBtn.click();
+
+        // Wait for SteamDB DataTables to swap rows
+        let changed = false;
+        for (let t = 0; t < 30; t++) {
+          await new Promise((r) => setTimeout(r, 100));
+          const rows = parseSteamDbSalesRows();
+          if (rows.length > 0 && rows[0].appId !== prevFirstId) {
+            changed = true;
+            break;
+          }
+        }
+        if (!changed) return false;
+
+        rebuildQueue();
+        if (state.queue.length > 0) {
+          state.currentIndex = 0;
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      state.isPaging = false;
+    }
+  }
+
+  async function step(delta) {
+    if (!state.queue.length || state.isPaging) return;
     const nextIdx = state.currentIndex + delta;
-    if (nextIdx < 0 || nextIdx >= state.queue.length) return;
+    if (nextIdx < 0) return;
+
+    if (nextIdx >= state.queue.length) {
+      if (delta > 0 && findNextPageBtn()) {
+        markItemSeen(state.queue[state.currentIndex]);
+        const loaded = await advanceSteamDbPage();
+        if (loaded) {
+          renderCurrentCard();
+        } else {
+          state.queue = [];
+          renderCurrentCard();
+        }
+      }
+      return;
+    }
 
     const ghost = createCardGhost();
     els.viewport.appendChild(ghost);
@@ -792,11 +874,14 @@
     }
   }
 
-  function openOverlay() {
+  async function openOverlay() {
     rebuildQueue();
     state.isOpen = true;
     els.overlay.hidden = false;
     document.documentElement.style.overflow = "hidden";
+    if (!state.queue.length && state.settings.onlyUnseen && findNextPageBtn()) {
+      await advanceSteamDbPage();
+    }
     renderCurrentCard();
   }
 
@@ -877,6 +962,11 @@
           await saveKey(STORAGE_KEYS.SETTINGS, state.settings);
           rebuildQueue();
           renderCurrentCard();
+          break;
+        case "next-page-from-empty":
+          if (await advanceSteamDbPage()) {
+            renderCurrentCard();
+          }
           break;
         case "reset-seen":
           if (confirm("确定要清空所有已刷记录吗？清空后所有游戏会重新进入未刷列表。")) {

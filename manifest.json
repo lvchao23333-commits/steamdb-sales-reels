@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "SteamDB 刷游模式",
   "description": "在 SteamDB 折扣页以短视频流形式逐条浏览游戏宣传片、折扣与中文介绍，支持断点续刷与更低折扣重推。",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "permissions": [
     "storage"
   ],

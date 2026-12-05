@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #0a0f16;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #e6edf3;
+      user-select: none;
+    }
+    .wrap {
+      position: relative;
+      width: 100%;
+      height: 100%;
+    }
+    video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+      cursor: pointer;
+    }
+    .controls {
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      padding: 24px 14px 10px;
+      background: linear-gradient(to top, rgba(8, 12, 18, 0.9), transparent);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .icon-btn {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      border: none;
+      background: rgba(255, 255, 255, 0.16);
+      color: #ffffff;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .icon-btn:hover {
+      background: rgba(255, 255, 255, 0.28);
+    }
+    .progress-wrap {
+      flex: 1;
+      height: 16px;
+      display: flex;
+      align-items: center;
+      cursor: pointer;
+    }
+    .progress-track {
+      width: 100%;
+      height: 4px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.25);
+      overflow: hidden;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: #66c0f4;
+      transition: width 0.1s linear;
+    }
+    .time {
+      font-size: 12px;
+      color: #c5d4e2;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    .status {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      pointer-events: none;
+      font-size: 13px;
+      color: #fecaca;
+      background: rgba(10, 15, 22, 0.55);
+      padding: 16px;
+      text-align: center;
+    }
+    .status[hidden] {
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <video id="video" playsinline></video>
+    <div id="status" class="status" hidden></div>
+    <div class="controls">
+      <button type="button" class="icon-btn" id="playBtn" title="播放/暂停">❚❚</button>
+      <button type="button" class="icon-btn" id="muteBtn" title="静音">🔊</button>
+      <div class="progress-wrap" id="progressWrap">
+        <div class="progress-track">
+          <div class="progress-fill" id="progressFill"></div>
+        </div>
+      </div>
+      <span class="time" id="timeLabel">0:00 / 0:00</span>
+    </div>
+  </div>
+  <script src="lib/hls.min.js"></script>
+  <script src="player.js"></script>
+</body>
+</html>
